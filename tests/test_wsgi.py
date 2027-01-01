@@ -1,7 +1,7 @@
 import multiprocessing
 import os
 import os.path
-import platform
+import socketserver
 import time
 import wsgiref.simple_server
 
@@ -17,10 +17,6 @@ _STARTUP_TIMEOUT = 10
 _START_ATTEMPTS = 3
 
 
-@pytest.mark.skipif(
-    platform.system() == 'Darwin',
-    reason='Non-deterministic issues with macos-15 GitHub Actions runners',
-)
 class TestWSGIServer:
     def test_get(self, requests_lite, server_base_url):
         resp = requests_lite.get(server_base_url)
@@ -67,6 +63,15 @@ class TestWSGIServer:
         assert not resp.text
 
 
+class _WSGIServer(wsgiref.simple_server.WSGIServer):
+    def server_bind(self):
+        # NOTE(amritraj-ops): HTTPServer.server_bind() calls socket.getfqdn(),
+        #   which takes ~35s on GitHub macOS runners, before the server listens.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+        self.setup_environ()
+
+
 def _run_server(stop_event, host, port):
     class Things:
         def on_get(self, req, resp):
@@ -106,7 +111,9 @@ def _run_server(stop_event, host, port):
     api.add_static_route('/tests', _HERE)
 
     print(f'wsgiref server is starting on {host}:{port}...')
-    server = wsgiref.simple_server.make_server(host, port, application)
+    server = wsgiref.simple_server.make_server(
+        host, port, application, server_class=_WSGIServer
+    )
 
     while not stop_event.is_set():
         server.handle_request()
