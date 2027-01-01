@@ -1,0 +1,36 @@
+name: macos-wsgi-probe
+on:
+  push:
+    branches: [macos-wsgi-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+        variant: [test_wsgi_stock, test_wsgi]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      FALCON_DISABLE_CYTHON: "Y"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -q -e . -r requirements/tests
+      - name: Run server tests
+        run: python -m pytest tests/${{ matrix.variant }}.py -v -rA --durations=5
+      - name: Time getfqdn
+        if: always()
+        run: |
+          python - <<'PY'
+          import socket, time
+          for host in ("127.0.0.1", "localhost", "127.0.0.1", "::1"):
+              t = time.time(); name = socket.getfqdn(host)
+              print(f"getfqdn({host}) -> {name} in {time.time() - t:.2f}s")
+          PY
